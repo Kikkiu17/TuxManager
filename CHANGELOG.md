@@ -1,3 +1,8 @@
+# 1.4.0
+  * Fixed Performance NIC side-panel mini graph to render upload speed overlay alongside download and track paired Rx/Tx peak scaling
+  * Added default-visible `Network` column in Processes (aligned with `Performance/NetworkUseBits`) with unprivileged TCP tracking and opt-in `pkexec` root elevation for TCP + UDP/QUIC across all users
+  * Added `Settings` tab grouping General, Performance, and Processes options, plus opt-in background graph logging (default off)
+
 # 1.3.0
   * Overhauled Processes Disk % calculation using read/write-separated, cancelled-write-netted, physical-device-bounded I/O stats
   * Added CPU usage scale toggle in Processes (`All cores (100%)` vs `Per core (100% * N)`) with toolbar/menu controls and persisted setting

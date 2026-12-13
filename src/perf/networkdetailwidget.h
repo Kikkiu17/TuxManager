@@ -39,6 +39,7 @@ namespace Perf
             void SetNetwork(int index);
             void ApplyColorScheme();
             void SetCompactMode(bool compact);
+            void ApplyTransferUnitMode();
 
         private slots:
             void onUpdated();

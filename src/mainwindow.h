@@ -27,6 +27,7 @@
 #include "userswidget.h"
 #include "serviceswidget.h"
 #include "sensorswidget.h"
+#include "settingswidget.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui
@@ -59,5 +60,6 @@ class MainWindow : public QMainWindow
         UsersWidget       *m_usersWidget;
         ServicesWidget    *m_servicesWidget;
         SensorsWidget     *m_sensorsWidget;
+        SettingsWidget    *m_settingsWidget;
 };
 #endif // MAINWINDOW_H

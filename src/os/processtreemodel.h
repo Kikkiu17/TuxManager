@@ -47,6 +47,7 @@ namespace OS
                 ColMemText,
                 ColMemData,
                 ColDisk,
+                ColNetwork,
                 ColIoReads,
                 ColIoWrites,
                 ColIoReadsPerSec,
@@ -86,6 +87,8 @@ namespace OS
             bool IsGroupIndex(const QModelIndex &index) const;
             void SetCpuPerCore(bool perCore);
             bool IsCpuPerCore() const { return this->m_cpuPerCore; }
+            void SetNetworkAccurate(bool accurate);
+            void RefreshNetworkFormatting();
             int  LogicalCpuCount() const { return this->m_numCpus; }
 
         private:
@@ -105,11 +108,12 @@ namespace OS
             QHash<pid_t, Node *> m_groupHeaders;
             int m_numCpus { 1 };
             bool m_cpuPerCore { false };
+            bool m_networkAccurate { false };
 
             void buildGroupedTree(const QList<Process> &processes);
             void buildHierarchyTree(const QList<Process> &processes);
             QModelIndex indexForNode(Node *node) const;
-            void emitCpuColumnDataChanged(const QModelIndex &parent);
+            void emitColumnDataChanged(Column col, const QList<int> &roles, const QModelIndex &parent);
 
             static QString columnHeader(Column col);
             static void freeNode(Node *node);

@@ -183,3 +183,9 @@ void NetworkDetailWidget::SetCompactMode(bool compact)
     if (QGridLayout *statsGrid = this->findChild<QGridLayout *>("statsGrid"))
         WidgetStyle::SetLayoutWidgetsVisible(statsGrid, !compact);
 }
+
+void NetworkDetailWidget::ApplyTransferUnitMode()
+{
+    this->applyTransferUnitMode();
+    this->onUpdated();
+}

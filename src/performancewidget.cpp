@@ -180,7 +180,7 @@ PerformanceWidget::PerformanceWidget(QWidget *parent) : QWidget(parent), ui(new 
                     hsb->setValue(0);
             }
         }
-        Metrics::Get()->SetProcessStatsEnabled(item == this->m_cpuItem && CFG->PerfShowCpu);
+        Metrics::Get()->SetProcessStatsEnabled(this->m_active && item == this->m_cpuItem && CFG->PerfShowCpu);
     });
     connect(this->m_sidePanel, &Perf::SidePanel::itemContextMenuRequested, this, &PerformanceWidget::onSidePanelContextMenu);
 
@@ -200,10 +200,11 @@ PerformanceWidget::PerformanceWidget(QWidget *parent) : QWidget(parent), ui(new 
         if (detail)
             this->m_stack->setCurrentWidget(detail);
     }
-    Metrics::Get()->SetProcessStatsEnabled(this->m_sidePanel->GetCurrentItem() == this->m_cpuItem && CFG->PerfShowCpu);
 
     this->m_active = false;
     Metrics::Get()->SetActive(false);
+    Metrics::Get()->SetBackgroundLogging(CFG->PerfBackgroundLogging);
+    Metrics::Get()->SetProcessStatsEnabled(false);
 
     LOG_DEBUG("PerformanceWidget initialised");
 }
@@ -433,8 +434,9 @@ void PerformanceWidget::setupNetworkPanels()
         this->m_networkNames.append(network.Name);
 
         auto *item = new Perf::SidePanelItem(tr("NIC (%1)").arg(network.Name), this);
-        item->SetGraphColor(scheme->NetworkGraphLineColor, scheme->NetworkGraphFillColor);
+        item->SetGraphColor(scheme->NetworkGraphLineColor, scheme->NetworkGraphFillColor, scheme->NetworkGraphSecondaryFillColor);
         item->SetGraphSource(network.RxHistory, 1024.0);
+        item->SetGraphOverlaySource(network.TxHistory);
 
         const bool isVirtual = QFile::exists(QString("/sys/devices/virtual/net/%1").arg(network.Name));
         item->setProperty("deviceId", QString("net:%1").arg(network.Name));
@@ -619,6 +621,10 @@ void PerformanceWidget::SetActive(bool active)
     {
         this->applyPanelVisibility();
         this->updateSamplingPolicy();
+    }
+    else
+    {
+        Metrics::Get()->SetProcessStatsEnabled(false);
     }
     Metrics::Get()->SetActive(active);
     if (active)
@@ -927,42 +933,20 @@ void PerformanceWidget::onSidePanelContextMenu(Perf::SidePanelItem *item, const 
 
     if (picked == customizeOrder)
     {
-        SidePanelOrderDialog dialog(sanitizeSidePanelGroupOrder(CFG->PerfSidePanelGroupOrder), this);
-        if (dialog.exec() != QDialog::Accepted)
-            return;
-
-        CFG->PerfSidePanelGroupOrder = serializeSidePanelGroupOrder(dialog.GetOrder());
-        this->applySidePanelOrder();
-        CFG->Save();
+        this->OpenSidePanelOrderDialog(this);
         return;
     }
 
     if (picked == customizeColors)
     {
-        ColorSchemeDialog dialog(this);
-        if (dialog.exec() != QDialog::Accepted)
-            return;
-
-        CFG->UseCustomColorScheme = dialog.UseCustomScheme();
-        const ColorScheme scheme = dialog.BuildScheme();
-        CFG->CustomColorScheme = scheme.ToVariantMap();
-
-        if (CFG->UseCustomColorScheme)
-            ColorScheme::Install(new ColorScheme(scheme));
-        else
-            ColorScheme::Install(new ColorScheme(ColorScheme::DetectDarkMode()
-                                                 ? ColorScheme::DefaultDark()
-                                                 : ColorScheme::DefaultLight()));
-
-        this->ApplyColorScheme();
-        CFG->Save();
+        this->OpenColorSchemeDialog(this);
         return;
     }
 
     if (picked == showGrid)
     {
         CFG->SidePanelGridEnabled = showGrid->isChecked();
-        this->applySidePanelGridEnabled();
+        this->ApplySidePanelGridEnabled();
         CFG->Save();
         return;
     }
@@ -1059,11 +1043,11 @@ void PerformanceWidget::ApplyColorScheme()
     const ColorScheme *scheme = ColorScheme::GetCurrent();
     this->m_sidePanel->ApplyColorScheme();
 
-    auto applySidePanelItem = [](Perf::SidePanelItem *item, const QColor &line, const QColor &fill)
+    auto applySidePanelItem = [](Perf::SidePanelItem *item, const QColor &line, const QColor &fill, const QColor &fill2 = QColor())
     {
         if (!item)
             return;
-        item->SetGraphColor(line, fill);
+        item->SetGraphColor(line, fill, fill2);
         item->update();
     };
 
@@ -1074,7 +1058,7 @@ void PerformanceWidget::ApplyColorScheme()
     for (Perf::SidePanelItem *item : std::as_const(this->m_diskItems))
         applySidePanelItem(item, scheme->DiskGraphLineColor, scheme->DiskGraphFillColor);
     for (Perf::SidePanelItem *item : std::as_const(this->m_networkItems))
-        applySidePanelItem(item, scheme->NetworkGraphLineColor, scheme->NetworkGraphFillColor);
+        applySidePanelItem(item, scheme->NetworkGraphLineColor, scheme->NetworkGraphFillColor, scheme->NetworkGraphSecondaryFillColor);
     for (Perf::SidePanelItem *item : std::as_const(this->m_gpuItems))
         applySidePanelItem(item, scheme->GpuGraphLineColor, scheme->GpuGraphFillColor);
     for (Perf::SidePanelItem *item : std::as_const(this->m_npuItems))
@@ -1297,10 +1281,15 @@ void PerformanceWidget::updateSamplingPolicy()
     Metrics::Get()->SetGpuSamplingEnabled(anyGpuVis);
     Metrics::Get()->SetNpuSamplingEnabled(anyNpuVis);
     Metrics::Get()->SetBatterySamplingEnabled(anyBatteryVis);
-    Metrics::Get()->SetProcessStatsEnabled(cpuVis && this->m_sidePanel->GetCurrentItem() == this->m_cpuItem);
+    Metrics::Get()->SetProcessStatsEnabled(this->m_active && cpuVis && this->m_sidePanel->GetCurrentItem() == this->m_cpuItem);
 }
 
-void PerformanceWidget::applySidePanelGridEnabled()
+void PerformanceWidget::ApplyBackgroundLogging()
+{
+    Metrics::Get()->SetBackgroundLogging(CFG->PerfBackgroundLogging);
+}
+
+void PerformanceWidget::ApplySidePanelGridEnabled()
 {
     const bool enabled = CFG->SidePanelGridEnabled;
 
@@ -1321,6 +1310,59 @@ void PerformanceWidget::applySidePanelGridEnabled()
         item->SetGraphGridEnabled(enabled);
     for (Perf::SidePanelItem *item : std::as_const(this->m_batteryItems))
         item->SetGraphGridEnabled(enabled);
+}
+
+void PerformanceWidget::ApplyNetworkUnitMode()
+{
+    for (Perf::NetworkDetailWidget *detail : std::as_const(this->m_networkDetails))
+    {
+        if (detail)
+            detail->ApplyTransferUnitMode();
+    }
+
+    if (this->m_active)
+        this->onProviderUpdated();
+}
+
+void PerformanceWidget::ApplyCpuShowKernelTimes(bool enabled)
+{
+    CFG->CpuShowKernelTimes = enabled;
+    if (this->m_cpuDetail)
+        this->m_cpuDetail->SetShowKernelTime(enabled);
+}
+
+void PerformanceWidget::OpenSidePanelOrderDialog(QWidget *dialogParent)
+{
+    QWidget *parent = dialogParent ? dialogParent : this;
+    SidePanelOrderDialog dialog(sanitizeSidePanelGroupOrder(CFG->PerfSidePanelGroupOrder), parent);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    CFG->PerfSidePanelGroupOrder = serializeSidePanelGroupOrder(dialog.GetOrder());
+    this->applySidePanelOrder();
+    CFG->Save();
+}
+
+void PerformanceWidget::OpenColorSchemeDialog(QWidget *dialogParent)
+{
+    QWidget *parent = dialogParent ? dialogParent : this;
+    ColorSchemeDialog dialog(parent);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    CFG->UseCustomColorScheme = dialog.UseCustomScheme();
+    const ColorScheme scheme = dialog.BuildScheme();
+    CFG->CustomColorScheme = scheme.ToVariantMap();
+
+    if (CFG->UseCustomColorScheme)
+        ColorScheme::Install(new ColorScheme(scheme));
+    else
+        ColorScheme::Install(new ColorScheme(ColorScheme::DetectDarkMode()
+                                             ? ColorScheme::DefaultDark()
+                                             : ColorScheme::DefaultLight()));
+
+    this->ApplyColorScheme();
+    CFG->Save();
 }
 
 void PerformanceWidget::tagTimeAxisLabels()

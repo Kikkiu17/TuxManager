@@ -49,6 +49,7 @@ namespace OS
                 ColMemText,
                 ColMemData,
                 ColDisk,
+                ColNetwork,
                 ColIoReads,
                 ColIoWrites,
                 ColIoReadsPerSec,
@@ -84,6 +85,8 @@ namespace OS
             void FlushIOMetrics();
             void SetCpuPerCore(bool perCore);
             bool IsCpuPerCore() const { return this->m_cpuPerCore; }
+            void SetNetworkAccurate(bool accurate);
+            void RefreshNetworkFormatting();
             int  LogicalCpuCount() const { return this->m_numCpus; }
 
             /// The raw process list (read-only access for external use).
@@ -104,6 +107,7 @@ namespace OS
             bool                              m_showOtherUsersProcs { true };
             bool                              m_ioMetricsEnabled { false };
             bool                              m_cpuPerCore { false };
+            bool                              m_networkAccurate { false };
 
             static QString columnHeader(Column col);
     };

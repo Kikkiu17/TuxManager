@@ -40,13 +40,14 @@ namespace OS
 
             struct LoadOptions
             {
-                bool  IncludeKernelTasks  { true };
-                bool  IncludeOtherUsers   { true };
-                uid_t MyUID               { 0 };
-                bool  CollectIOMetrics    { false };
-                bool  CollectPssMetrics   { false };
-                bool  IsSuperuser         { false };
-                uid_t EffectiveUID        { 0 };
+                bool  IncludeKernelTasks    { true };
+                bool  IncludeOtherUsers     { true };
+                uid_t MyUID                 { 0 };
+                bool  CollectIOMetrics      { false };
+                bool  CollectPssMetrics     { false };
+                bool  CollectNetworkMetrics { false };
+                bool  IsSuperuser           { false };
+                uid_t EffectiveUID          { 0 };
             };
 
             struct Counts
@@ -85,6 +86,11 @@ namespace OS
             bool    IOTotalsAvailable { false }; ///< True when /proc/pid/io totals were read.
             bool    IORatesAvailable { false };  ///< True when a previous I/O sample exists.
             bool    IOPermissionDenied { false }; ///< True when I/O metrics were skipped due to permissions.
+            double  NetRxBps            { 0.0 };    ///< Per-process receive rate in bytes/sec.
+            double  NetTxBps            { 0.0 };    ///< Per-process send rate in bytes/sec.
+            bool    NetRatesAvailable   { false };  ///< True when a valid network rate sample exists.
+            bool    NetPermissionDenied { false };  ///< True when unprivileged and process sockets cannot be inspected.
+            bool    NetAccurate         { false };  ///< True when backed by root packet capture (TCP + UDP, all users).
             QString CGroup;                   ///< /proc/pid/cgroup
             QString IconName;                 ///< Theme icon name or absolute icon path resolved by AppRegistry, empty for generic
 
@@ -99,6 +105,8 @@ namespace OS
             Identity GetIdentity() const;
             /// Fast private resident memory estimate (VMRssKb - SharedKb, clamped at 0).
             quint64 PrivateRssKb() const;
+            /// Combined per-process receive + send network rate in bytes/sec.
+            double NetTotalBps() const { return this->NetRxBps + this->NetTxBps; }
             /// Read proportional set size (PSS) in KiB from /proc/<pid>/smaps_rollup.
             /// Uses a single unbuffered POSIX read to avoid heap allocations.
             static bool LoadPss(pid_t pid, quint64 &outPssKb, bool *outPermissionDenied = nullptr);

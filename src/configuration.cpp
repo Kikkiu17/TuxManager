@@ -137,6 +137,7 @@ void Configuration::Load()
     this->SidePanelGridEnabled = s.value("Performance/SidePanelGridEnabled", this->SidePanelGridEnabled).toBool();
     this->PerfNetworkUseBits =  s.value("Performance/NetworkUseBits",    this->PerfNetworkUseBits).toBool();
     this->PerfGraphWindowSec =  s.value("Performance/GraphWindowSec",    this->PerfGraphWindowSec).toInt();
+    this->PerfBackgroundLogging = s.value("Performance/BackgroundLogging", this->PerfBackgroundLogging).toBool();
     this->PerfSidePanelGroupOrder = s.value("Performance/SidePanelGroupOrder", this->PerfSidePanelGroupOrder).toStringList();
     this->PerfHiddenDevices       = s.value("Performance/HiddenDevices",       this->PerfHiddenDevices).toStringList();
     this->PerfHideVirtualNetworks = s.value("Performance/HideVirtualNetworks", this->PerfHideVirtualNetworks).toBool();
@@ -222,6 +223,7 @@ void Configuration::Save()
     s.setValue("Performance/SidePanelGridEnabled",      this->SidePanelGridEnabled);
     s.setValue("Performance/NetworkUseBits",            this->PerfNetworkUseBits);
     s.setValue("Performance/GraphWindowSec",            this->PerfGraphWindowSec);
+    s.setValue("Performance/BackgroundLogging",         this->PerfBackgroundLogging);
     s.setValue("Performance/SidePanelGroupOrder",       this->PerfSidePanelGroupOrder);
     s.setValue("Performance/HiddenDevices",             this->PerfHiddenDevices);
     s.setValue("Performance/HideVirtualNetworks",       this->PerfHideVirtualNetworks);

@@ -220,3 +220,9 @@ void CpuDetailWidget::SetCompactMode(bool compact)
     if (QGridLayout *statsGrid = this->findChild<QGridLayout *>("statsGrid"))
         WidgetStyle::SetLayoutWidgetsVisible(statsGrid, !compact);
 }
+
+void CpuDetailWidget::SetShowKernelTime(bool enabled)
+{
+    if (this->m_graphArea)
+        this->m_graphArea->SetShowKernelTime(enabled);
+}

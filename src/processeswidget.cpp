@@ -38,9 +38,11 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QSortFilterProxyModel>
 #include <QStandardPaths>
 #include <QStyle>
+#include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
 #include <QFileInfo>
@@ -60,6 +62,7 @@ ProcessesWidget::ProcessesWidget(OS::ProcessRefreshService *processRefreshServic
     , m_treeProxy(new QSortFilterProxyModel(this))
     , m_refreshTimer(new QTimer(this))
     , m_processRefreshService(processRefreshService)
+    , m_lastNetworkUseBits(CFG->PerfNetworkUseBits)
 {
     this->ui->setupUi(this);
 
@@ -74,7 +77,8 @@ ProcessesWidget::ProcessesWidget(OS::ProcessRefreshService *processRefreshServic
     connect(this->ui->runNewTaskButton, &QPushButton::clicked, this, &ProcessesWidget::runNewTask);
     connect(this->ui->openTerminalButton, &QPushButton::clicked, this, &ProcessesWidget::openTerminal);
     connect(this->m_refreshTimer, &QTimer::timeout, this, &ProcessesWidget::onTimerTick);
-    connect(this->m_processRefreshService, &OS::ProcessRefreshService::snapshotReady, this, &ProcessesWidget::onRefreshFinished);
+    if (this->m_processRefreshService)
+        connect(this->m_processRefreshService, &OS::ProcessRefreshService::snapshotReady, this, &ProcessesWidget::onRefreshFinished);
 
     // Update status bar whenever the proxy's visible row count changes
     // (model reset after refresh, or filter toggle)
@@ -90,6 +94,8 @@ ProcessesWidget::ProcessesWidget(OS::ProcessRefreshService *processRefreshServic
 
 ProcessesWidget::~ProcessesWidget()
 {
+    if (this->m_processRefreshService)
+        this->m_processRefreshService->StopElevatedNetworkMonitor();
     delete this->ui;
 }
 
@@ -179,13 +185,15 @@ bool ProcessesWidget::selectProcessInTree(pid_t pid)
 
 void ProcessesWidget::setupTable()
 {
-    static constexpr int PROCESS_COLUMN_SCHEMA_VERSION = 4;
+    static constexpr int PROCESS_COLUMN_SCHEMA_VERSION = 5;
     const int savedProcessColumnSchemaVersion = CFG->ProcessColumnSchemaVersion;
-    const bool resetProcessHeaderState = savedProcessColumnSchemaVersion < 4;
+    const bool resetProcessHeaderState = savedProcessColumnSchemaVersion < 5;
     const bool migrateProcessNameFirstLayout = resetProcessHeaderState || (savedProcessColumnSchemaVersion < 3);
     if (savedProcessColumnSchemaVersion < 1 && CFG->ProcessListSortColumn > 6)
         CFG->ProcessListSortColumn += 3;
     if (savedProcessColumnSchemaVersion < 4 && CFG->ProcessListSortColumn > OS::ProcessModel::ColMemPss)
+        CFG->ProcessListSortColumn += 1;
+    if (savedProcessColumnSchemaVersion < 5 && CFG->ProcessListSortColumn > OS::ProcessModel::ColDisk)
         CFG->ProcessListSortColumn += 1;
     CFG->ProcessListSortColumn = qBound(0, CFG->ProcessListSortColumn, OS::ProcessModel::ColCount - 1);
 
@@ -255,6 +263,7 @@ void ProcessesWidget::setupTable()
     tv->setColumnWidth(OS::ProcessModel::ColMemText,  80);
     tv->setColumnWidth(OS::ProcessModel::ColMemData,  80);
     tv->setColumnWidth(OS::ProcessModel::ColDisk,     65);
+    tv->setColumnWidth(OS::ProcessModel::ColNetwork,  105);
     tv->setColumnWidth(OS::ProcessModel::ColIoReads,  90);
     tv->setColumnWidth(OS::ProcessModel::ColIoWrites, 90);
     tv->setColumnWidth(OS::ProcessModel::ColIoReadsPerSec, 100);
@@ -335,6 +344,7 @@ void ProcessesWidget::setupTable()
     this->m_treeView->setColumnWidth(OS::ProcessTreeModel::ColMemText, 80);
     this->m_treeView->setColumnWidth(OS::ProcessTreeModel::ColMemData, 80);
     this->m_treeView->setColumnWidth(OS::ProcessTreeModel::ColDisk, 65);
+    this->m_treeView->setColumnWidth(OS::ProcessTreeModel::ColNetwork, 105);
     this->m_treeView->setColumnWidth(OS::ProcessTreeModel::ColIoReads, 90);
     this->m_treeView->setColumnWidth(OS::ProcessTreeModel::ColIoWrites, 90);
     this->m_treeView->setColumnWidth(OS::ProcessTreeModel::ColIoReadsPerSec, 100);
@@ -389,6 +399,48 @@ void ProcessesWidget::setupTable()
     tv->addAction(terminate_action);
     this->m_treeView->addAction(terminate_action);
 
+    this->m_networkElevateButton = new QToolButton(this);
+    this->m_networkElevateButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    this->m_networkElevateButton->setCheckable(true);
+    this->m_networkElevateButton->setText(tr("Root net"));
+    this->ui->toolbarLayout->addWidget(this->m_networkElevateButton);
+
+    connect(this->m_networkElevateButton, &QToolButton::clicked, this, [this](bool checked)
+    {
+        if (!this->m_processRefreshService)
+            return;
+
+        if (checked)
+            this->m_processRefreshService->StartElevatedNetworkMonitor();
+        else
+            this->m_processRefreshService->StopElevatedNetworkMonitor();
+    });
+
+    if (this->m_processRefreshService)
+    {
+        connect(this->m_processRefreshService, &OS::ProcessRefreshService::networkElevationStateChanged,
+                this, [this](OS::ProcessRefreshService::NetworkElevationState state)
+        {
+            this->syncNetworkElevationState(state);
+            if (state == OS::ProcessRefreshService::NetworkElevationState::Active
+                && this->m_active && !CFG->RefreshPaused && !this->m_tableContextMenuOpen)
+            {
+                this->startRefresh();
+            }
+        });
+        connect(this->m_processRefreshService, &OS::ProcessRefreshService::networkElevationError,
+                this, [this](const QString &message)
+        {
+            QMessageBox::warning(this, tr("Accurate Network Monitoring"), message);
+        });
+        this->syncNetworkElevationState(this->m_processRefreshService->GetNetworkElevationState());
+    }
+    else
+    {
+        this->syncNetworkElevationState(OS::ProcessRefreshService::NetworkElevationState::Unprivileged);
+    }
+    this->updateNetworkMetricsEnabledState(false);
+
     const int maxPerCorePct = 100 * this->m_model->LogicalCpuCount();
     QLabel *cpuModeLabel = new QLabel(tr("CPU:"), this);
     this->m_cpuModeCombo = new QComboBox(this);
@@ -438,6 +490,36 @@ void ProcessesWidget::setupTable()
 void ProcessesWidget::SetViewMode(ViewMode mode)
 {
     this->setViewMode(mode);
+}
+
+void ProcessesWidget::SetCpuPerCore(bool perCore)
+{
+    this->setCpuPerCore(perCore);
+}
+
+void ProcessesWidget::SetShowKernelTasks(bool checked)
+{
+    this->setShowKernelTasks(checked);
+}
+
+void ProcessesWidget::SetShowOtherUsersProcesses(bool checked)
+{
+    this->setShowOtherUsersProcesses(checked);
+}
+
+void ProcessesWidget::SetShowIcons(bool checked)
+{
+    this->setShowIcons(checked);
+}
+
+void ProcessesWidget::SetNetworkUseBits(bool useBits)
+{
+    this->setNetworkUseBits(useBits);
+}
+
+int ProcessesWidget::LogicalCpuCount() const
+{
+    return this->m_model ? this->m_model->LogicalCpuCount() : 1;
 }
 
 void ProcessesWidget::setViewMode(ViewMode mode)
@@ -575,8 +657,17 @@ void ProcessesWidget::SetActive(bool active)
         return;
 
     this->m_active = active;
+    if (this->m_processRefreshService)
+        this->m_processRefreshService->SetNetworkHelperPaused(!active);
+
     if (active)
     {
+        if (CFG->PerfNetworkUseBits != this->m_lastNetworkUseBits)
+        {
+            this->m_lastNetworkUseBits = CFG->PerfNetworkUseBits;
+            this->m_model->RefreshNetworkFormatting();
+            this->m_treeModel->RefreshNetworkFormatting();
+        }
         // Refresh immediately when user switches to Processes tab.
         this->startRefresh();
         this->m_refreshTimer->start(CFG->RefreshRateMs);
@@ -628,8 +719,15 @@ void ProcessesWidget::startRefresh()
     options.MyUID = ::getuid();
     options.CollectIOMetrics = CFG->IOMetricsEnabled;
     options.CollectPssMetrics = CFG->PssMetricsEnabled;
+    options.CollectNetworkMetrics = CFG->NetworkMetricsEnabled;
     options.IsSuperuser = CFG->IsSuperuser;
     options.EffectiveUID = CFG->EUID;
+
+    if (!this->m_processRefreshService)
+    {
+        this->m_refreshInFlight = false;
+        return;
+    }
 
     this->m_processRefreshService->RequestSnapshot(OS::ProcessRefreshService::Consumer::Processes,
                                                    this->m_refreshToken,
@@ -732,11 +830,49 @@ void ProcessesWidget::showHeaderContextMenu(QHeaderView *header, int columnCount
             this->saveTreeHeaderState();
             this->updateIOMetricsEnabledState();
             this->updatePssMetricsEnabledState();
+            this->updateNetworkMetricsEnabledState();
         });
     }
 
     menu.addSeparator();
     this->addCpuUsageMenu(&menu);
+
+    QAction *netBitsAction = menu.addAction(tr("Show network speeds in bits"));
+    netBitsAction->setCheckable(true);
+    netBitsAction->setChecked(CFG->PerfNetworkUseBits);
+    connect(netBitsAction, &QAction::triggered, this, [this](bool checked)
+    {
+        this->setNetworkUseBits(checked);
+    });
+
+    QAction *elevateNetAction = menu.addAction(tr("Accurate network stats (root)"));
+    elevateNetAction->setCheckable(true);
+    if (CFG->IsSuperuser)
+    {
+        elevateNetAction->setChecked(true);
+        elevateNetAction->setEnabled(false);
+    }
+    else if (this->m_processRefreshService)
+    {
+        const auto state = this->m_processRefreshService->GetNetworkElevationState();
+        elevateNetAction->setChecked(state != OS::ProcessRefreshService::NetworkElevationState::Unprivileged);
+        elevateNetAction->setEnabled(state != OS::ProcessRefreshService::NetworkElevationState::Starting);
+        connect(elevateNetAction, &QAction::triggered, this, [this](bool checked)
+        {
+            if (!this->m_processRefreshService)
+                return;
+            if (checked)
+                this->m_processRefreshService->StartElevatedNetworkMonitor();
+            else
+                this->m_processRefreshService->StopElevatedNetworkMonitor();
+        });
+    }
+    else
+    {
+        elevateNetAction->setChecked(false);
+        elevateNetAction->setEnabled(false);
+    }
+
     UIHelper::AddGlobalContextMenuItems(&menu, this);
 
     menu.exec(header->mapToGlobal(pos));
@@ -844,6 +980,83 @@ void ProcessesWidget::updatePssMetricsEnabledState(bool triggerImmediateRefresh)
 
     if (changed && enabled && triggerImmediateRefresh && this->m_active && !CFG->RefreshPaused && !this->m_tableContextMenuOpen)
         this->startRefresh();
+}
+
+bool ProcessesWidget::anyNetworkMetricsColumnVisible() const
+{
+    const QHeaderView *tableHeader = this->ui && this->ui->tableView ? this->ui->tableView->horizontalHeader() : nullptr;
+    const QHeaderView *treeHeader = this->m_treeView ? this->m_treeView->header() : nullptr;
+    if (!tableHeader && !treeHeader)
+        return false;
+
+    if (tableHeader && !tableHeader->isSectionHidden(OS::ProcessModel::ColNetwork))
+        return true;
+    if (treeHeader && !treeHeader->isSectionHidden(OS::ProcessTreeModel::ColNetwork))
+        return true;
+    return false;
+}
+
+void ProcessesWidget::updateNetworkMetricsEnabledState(bool triggerImmediateRefresh)
+{
+    const bool enabled = this->anyNetworkMetricsColumnVisible();
+    const bool changed = (CFG->NetworkMetricsEnabled != enabled);
+
+    CFG->NetworkMetricsEnabled = enabled;
+
+    if (this->m_networkElevateButton)
+        this->m_networkElevateButton->setVisible(enabled && !CFG->IsSuperuser);
+
+    if (!enabled && this->m_processRefreshService
+        && this->m_processRefreshService->GetNetworkElevationState() != OS::ProcessRefreshService::NetworkElevationState::Unprivileged)
+    {
+        this->m_processRefreshService->StopElevatedNetworkMonitor();
+    }
+
+    if (changed && enabled && triggerImmediateRefresh && this->m_active && !CFG->RefreshPaused && !this->m_tableContextMenuOpen)
+        this->startRefresh();
+}
+
+void ProcessesWidget::syncNetworkElevationState(OS::ProcessRefreshService::NetworkElevationState state)
+{
+    const bool accurate = CFG->IsSuperuser
+                          || (state == OS::ProcessRefreshService::NetworkElevationState::Active);
+    this->m_model->SetNetworkAccurate(accurate);
+    this->m_treeModel->SetNetworkAccurate(accurate);
+
+    if (!this->m_networkElevateButton)
+        return;
+
+    const QSignalBlocker blocker(this->m_networkElevateButton);
+    switch (state)
+    {
+        case OS::ProcessRefreshService::NetworkElevationState::Unprivileged:
+            this->m_networkElevateButton->setEnabled(true);
+            this->m_networkElevateButton->setChecked(false);
+            this->m_networkElevateButton->setText(tr("Root net"));
+            this->m_networkElevateButton->setToolTip(tr("Elevate with root privileges to capture UDP/QUIC and all users' network traffic"));
+            break;
+        case OS::ProcessRefreshService::NetworkElevationState::Starting:
+            this->m_networkElevateButton->setEnabled(false);
+            this->m_networkElevateButton->setChecked(true);
+            this->m_networkElevateButton->setText(tr("Elevating..."));
+            this->m_networkElevateButton->setToolTip(tr("Starting elevated root network monitor..."));
+            break;
+        case OS::ProcessRefreshService::NetworkElevationState::Active:
+            this->m_networkElevateButton->setEnabled(true);
+            this->m_networkElevateButton->setChecked(true);
+            this->m_networkElevateButton->setText(tr("Root net"));
+            this->m_networkElevateButton->setToolTip(tr("Root network monitor active (TCP + UDP, all users). Click to stop."));
+            break;
+    }
+}
+
+void ProcessesWidget::setNetworkUseBits(bool useBits)
+{
+    CFG->PerfNetworkUseBits = useBits;
+    CFG->Save();
+    this->m_lastNetworkUseBits = CFG->PerfNetworkUseBits;
+    this->m_model->RefreshNetworkFormatting();
+    this->m_treeModel->RefreshNetworkFormatting();
 }
 
 void ProcessesWidget::onTableContextMenu(const QPoint &pos)
@@ -1353,7 +1566,8 @@ void ProcessesWidget::setShowKernelTasks(bool checked)
         this->restoreTreeStateDeferred(treeState);
     }
     this->updateStatusBar();
-    this->onTimerTick();
+    if (this->m_active)
+        this->onTimerTick();
     LOG_DEBUG(QString("ShowKernelTasks = %1").arg(checked));
 }
 
@@ -1370,7 +1584,8 @@ void ProcessesWidget::setShowOtherUsersProcesses(bool checked)
         this->restoreTreeStateDeferred(treeState);
     }
     this->updateStatusBar();
-    this->onTimerTick();
+    if (this->m_active)
+        this->onTimerTick();
     LOG_DEBUG(QString("ShowOtherUsersProcs = %1").arg(checked));
 }
 
@@ -1378,7 +1593,8 @@ void ProcessesWidget::setShowIcons(bool checked)
 {
     CFG->ShowProcessIcons = checked;
     this->applyIconSetting();
-    this->onTimerTick();
+    if (this->m_active)
+        this->onTimerTick();
     LOG_DEBUG(QString("ShowProcessIcons = %1").arg(checked));
 }
 

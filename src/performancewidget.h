@@ -64,6 +64,12 @@ class PerformanceWidget : public QWidget
         QSize minimumSizeHint() const override { return QSize(300, 200); }
         void applyPanelVisibility();
         void updateSamplingPolicy();
+        void ApplyBackgroundLogging();
+        void ApplySidePanelGridEnabled();
+        void ApplyNetworkUnitMode();
+        void ApplyCpuShowKernelTimes(bool enabled);
+        void OpenSidePanelOrderDialog(QWidget *dialogParent = nullptr);
+        void OpenColorSchemeDialog(QWidget *dialogParent = nullptr);
 
     protected:
         void resizeEvent(QResizeEvent *event) override;
@@ -113,7 +119,6 @@ class PerformanceWidget : public QWidget
         void setupBatteryPanels();
         void applySidePanelOrder();
         void tagTimeAxisLabels();
-        void applySidePanelGridEnabled();
         void installSidebarToggle(QWidget *detailWidget);
         void updateSidebarToggleButtons();
 

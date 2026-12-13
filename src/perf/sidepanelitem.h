@@ -40,12 +40,13 @@ namespace Perf
             explicit SidePanelItem(const QString &title, QWidget *parent = nullptr);
 
             void SetGraphSource(const HistoryBuffer &history, double maxVal = 100.0);
+            void SetGraphOverlaySource(const HistoryBuffer &history);
             void Update(const QString &subtitle, double maxVal = 100.0);
 
             void SetSelected(bool selected);
             bool IsSelected() const { return this->m_selected; }
 
-            void SetGraphColor(QColor line, QColor fill);
+            void SetGraphColor(QColor line, QColor fill, QColor fill2 = QColor());
             void SetGraphGridEnabled(bool enabled);
 
             QSize sizeHint()        const override { return QSize(160, 80); }

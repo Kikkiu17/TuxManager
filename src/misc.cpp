@@ -212,3 +212,41 @@ void Misc::PushHistoryAndUpdateMax(HistoryBuffer &vec, double val, double &cache
 
     cachedMax = qMax(cachedMax, minMax);
 }
+
+void Misc::PushHistoryPairAndUpdateMax(HistoryBuffer &primary, double primaryVal,
+                                       HistoryBuffer &secondary, double secondaryVal,
+                                       double &cachedMax, double minMax)
+{
+    const bool removedPrimaryMax = (primary.Size() >= primary.Capacity() && !primary.IsEmpty() && primary.Front() >= cachedMax);
+    const bool removedSecondaryMax = (secondary.Size() >= secondary.Capacity() && !secondary.IsEmpty() && secondary.Front() >= cachedMax);
+    const bool removedWasCurrentMax = removedPrimaryMax || removedSecondaryMax;
+
+    primary.Push(primaryVal);
+    secondary.Push(secondaryVal);
+
+    if (primary.IsEmpty() && secondary.IsEmpty())
+    {
+        cachedMax = minMax;
+        return;
+    }
+
+    const double pushedMax = qMax(primaryVal, secondaryVal);
+    if (pushedMax >= cachedMax)
+    {
+        cachedMax = qMax(minMax, pushedMax);
+        return;
+    }
+
+    if (removedWasCurrentMax)
+    {
+        double recomputedMax = minMax;
+        for (int i = 0; i < primary.Size(); ++i)
+            recomputedMax = qMax(recomputedMax, primary.At(i));
+        for (int i = 0; i < secondary.Size(); ++i)
+            recomputedMax = qMax(recomputedMax, secondary.At(i));
+        cachedMax = recomputedMax;
+        return;
+    }
+
+    cachedMax = qMax(cachedMax, minMax);
+}

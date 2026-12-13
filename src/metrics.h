@@ -56,6 +56,9 @@ class Metrics : public QObject
         void SetInterval(int ms);
         void SetActive(bool active);
         bool IsActive() const { return this->m_active; }
+        void SetBackgroundLogging(bool enabled);
+        bool IsBackgroundLogging() const { return this->m_backgroundLogging; }
+        bool IsSampling() const { return this->m_samplingActive; }
         void SetProcessStatsEnabled(bool enabled) { this->m_processStatsEnabled = enabled; }
         void SetCpuSamplingEnabled(bool enabled) { this->m_cpuSamplingEnabled = enabled; }
         void SetMemorySamplingEnabled(bool enabled) { this->m_memorySamplingEnabled = enabled; }
@@ -83,12 +86,16 @@ class Metrics : public QObject
 
     private:
         //! Check if sampling is enabled and if yes, runs sampleNow() and emits a signal
+        void updateSamplingState(bool immediateSample);
         void sample();
         bool sampleNow();
 
         QTimer *m_timer;
         int     m_intervalMs { 1000 };
         bool    m_active { false };
+        bool    m_backgroundLogging { false };
+        bool    m_samplingActive { false };
+        bool    m_pendingSwapDevicesChanged { false };
         bool    m_processStatsEnabled { false };
         bool    m_cpuSamplingEnabled { true };
         bool    m_memorySamplingEnabled { true };

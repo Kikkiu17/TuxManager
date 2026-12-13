@@ -23,6 +23,10 @@
 #include "../configuration.h"
 #include "../misc.h"
 
+#include <QApplication>
+#include <QIcon>
+#include <QStyle>
+
 #include <algorithm>
 
 #include <unistd.h>
@@ -31,6 +35,13 @@ using namespace OS;
 
 namespace
 {
+    QString formatNetworkRate(double bps)
+    {
+        return CFG->PerfNetworkUseBits
+               ? Misc::FormatBitsPerSecond(bps)
+               : Misc::FormatBytesPerSecond(bps);
+    }
+
     bool lessThanIdentity(const Process &lhs, const Process &rhs)
     {
         return lhs.GetIdentity() < rhs.GetIdentity();
@@ -67,6 +78,11 @@ namespace
                && lhs.IOTotalsAvailable == rhs.IOTotalsAvailable
                && lhs.IORatesAvailable == rhs.IORatesAvailable
                && lhs.IOPermissionDenied == rhs.IOPermissionDenied
+               && lhs.NetRxBps == rhs.NetRxBps
+               && lhs.NetTxBps == rhs.NetTxBps
+               && lhs.NetRatesAvailable == rhs.NetRatesAvailable
+               && lhs.NetPermissionDenied == rhs.NetPermissionDenied
+               && lhs.NetAccurate == rhs.NetAccurate
                && lhs.IconName == rhs.IconName;
     }
 }
@@ -140,6 +156,12 @@ QVariant ProcessModel::data(const QModelIndex &index, int role) const
                 if (proc.DiskPercent < 0.0)
                     return QString("?");
                 return QString::number(proc.DiskPercent, 'f', 1) + " %";
+            case ColNetwork:
+                if (proc.NetPermissionDenied)
+                    return QString("?");
+                if (!proc.NetRatesAvailable)
+                    return tr("measuring...");
+                return formatNetworkRate(proc.NetTotalBps());
             case ColIoReads:
                 return (!proc.IOPermissionDenied && proc.IOTotalsAvailable)
                        ? Misc::FormatBytes(proc.IOReadBytes, 0)
@@ -185,6 +207,10 @@ QVariant ProcessModel::data(const QModelIndex &index, int role) const
                 if (proc.IOPermissionDenied || !proc.IOTotalsAvailable || !proc.IORatesAvailable || proc.DiskPercent < 0.0)
                     return QVariant::fromValue(-1.0);
                 return QVariant::fromValue(proc.DiskPercent);
+            case ColNetwork:
+                if (proc.NetPermissionDenied || !proc.NetRatesAvailable)
+                    return QVariant::fromValue(-1.0);
+                return QVariant::fromValue(proc.NetTotalBps());
             case ColIoReads:
                 return (!proc.IOPermissionDenied && proc.IOTotalsAvailable)
                        ? QVariant::fromValue(static_cast<qlonglong>(proc.IOReadBytes))
@@ -221,6 +247,7 @@ QVariant ProcessModel::data(const QModelIndex &index, int role) const
             case ColMemText:
             case ColMemData:
             case ColDisk:
+            case ColNetwork:
             case ColIoReads:
             case ColIoWrites:
             case ColIoReadsPerSec:
@@ -248,6 +275,20 @@ QVariant ProcessModel::data(const QModelIndex &index, int role) const
                 if (proc.IOTotalsAvailable && proc.IORatesAvailable && proc.DiskPercent < 0.0)
                     return tr("Disk utilization unavailable (no block device statistics)");
                 break;
+            case ColNetwork:
+                if (proc.NetPermissionDenied)
+                    return tr("Insufficient permissions to read process network sockets. Elevate as root for full accuracy.");
+                if (proc.NetRatesAvailable)
+                {
+                    const QString modeLine = proc.NetAccurate
+                                             ? tr("Mode: Root capture (TCP + UDP)")
+                                             : tr("Mode: Unprivileged (TCP only; elevate as root for UDP/QUIC and all users)");
+                    return tr("Download: %1\nUpload: %2\n%3")
+                               .arg(formatNetworkRate(proc.NetRxBps),
+                                    formatNetworkRate(proc.NetTxBps),
+                                    modeLine);
+                }
+                break;
             case ColIoReads:
             case ColIoWrites:
             case ColIoReadsPerSec:
@@ -272,11 +313,35 @@ QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int 
     if (role == Qt::DisplayRole)
         return columnHeader(col);
 
-    if (role == Qt::ToolTipRole && col == ColCpu)
+    if (role == Qt::DecorationRole && col == ColNetwork)
     {
-        if (this->m_cpuPerCore)
-            return tr("Per-core CPU usage (0–%1% across %2 logical CPUs)").arg(100 * this->m_numCpus).arg(this->m_numCpus);
-        return tr("Total CPU usage across all cores (0–100%)");
+        if (!this->m_networkAccurate)
+        {
+            QIcon icon = QIcon::fromTheme(QStringLiteral("dialog-information"));
+            if (icon.isNull() && QApplication::style())
+                icon = QApplication::style()->standardIcon(QStyle::SP_MessageBoxInformation);
+            return icon;
+        }
+        return {};
+    }
+
+    if (role == Qt::ToolTipRole)
+    {
+        if (col == ColCpu)
+        {
+            if (this->m_cpuPerCore)
+                return tr("Per-core CPU usage (0–%1% across %2 logical CPUs)").arg(100 * this->m_numCpus).arg(this->m_numCpus);
+            return tr("Total CPU usage across all cores (0–100%)");
+        }
+        if (col == ColNetwork)
+        {
+            if (!this->m_networkAccurate)
+            {
+                return tr("Combined upload and download speed (TCP only, current user).\n"
+                          "For full accuracy (including UDP/QUIC and all users), root privileges are required.");
+            }
+            return tr("Combined upload and download speed (TCP + UDP, all users, root privileges active).");
+        }
     }
 
     return {};
@@ -394,6 +459,7 @@ QList<Process> ProcessModel::RefreshSnapshot()
     opts.MyUID              = this->m_myUid;
     opts.CollectIOMetrics   = this->m_ioMetricsEnabled;
     opts.CollectPssMetrics  = CFG->PssMetricsEnabled;
+    opts.CollectNetworkMetrics = CFG->NetworkMetricsEnabled;
     opts.IsSuperuser        = CFG->IsSuperuser;
     opts.EffectiveUID       = CFG->EUID;
     QList<Process> fresh = Process::LoadAll(opts);
@@ -548,6 +614,25 @@ void ProcessModel::SetCpuPerCore(bool perCore)
     }
 }
 
+void ProcessModel::SetNetworkAccurate(bool accurate)
+{
+    if (this->m_networkAccurate == accurate)
+        return;
+
+    this->m_networkAccurate = accurate;
+    emit this->headerDataChanged(Qt::Horizontal, ColNetwork, ColNetwork);
+}
+
+void ProcessModel::RefreshNetworkFormatting()
+{
+    if (!this->m_processes.isEmpty())
+    {
+        emit this->dataChanged(this->index(0, ColNetwork),
+                               this->index(this->m_processes.size() - 1, ColNetwork),
+                               { Qt::DisplayRole, Qt::ToolTipRole });
+    }
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 QString ProcessModel::columnHeader(Column col)
@@ -566,6 +651,7 @@ QString ProcessModel::columnHeader(Column col)
         case ColMemText:  return tr("MEM TEXT");
         case ColMemData:  return tr("MEM DATA");
         case ColDisk:     return tr("Disk %");
+        case ColNetwork:  return tr("Network");
         case ColIoReads:  return tr("IO Reads");
         case ColIoWrites: return tr("IO Writes");
         case ColIoReadsPerSec: return tr("IO Read/s");

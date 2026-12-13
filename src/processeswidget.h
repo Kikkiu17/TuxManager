@@ -27,6 +27,7 @@
 
 #include <QModelIndex>
 #include <QHeaderView>
+#include <QPointer>
 #include <QSet>
 #include <QSortFilterProxyModel>
 #include <QTimer>
@@ -44,6 +45,7 @@ QT_END_NAMESPACE
 
 class QComboBox;
 class QMenu;
+class QToolButton;
 
 //! Houses both table and tree widgets with lists of processes, the table and tree all reuse
 //! same context menu and filters, but are two separate widgets that user can toggle between
@@ -68,6 +70,12 @@ class ProcessesWidget : public QWidget
         void ClearSearchFilter();
         bool SelectProcessByPid(pid_t pid);
         void SetViewMode(ViewMode mode);
+        void SetCpuPerCore(bool perCore);
+        void SetShowKernelTasks(bool checked);
+        void SetShowOtherUsersProcesses(bool checked);
+        void SetShowIcons(bool checked);
+        void SetNetworkUseBits(bool useBits);
+        int LogicalCpuCount() const;
 
     private slots:
         void onTimerTick();
@@ -85,11 +93,13 @@ class ProcessesWidget : public QWidget
         OS::ProcessFilterProxy   *m_proxy;
         QSortFilterProxyModel    *m_treeProxy;
         QTimer                   *m_refreshTimer;
-        OS::ProcessRefreshService *m_processRefreshService { nullptr };
+        QPointer<OS::ProcessRefreshService> m_processRefreshService;
         QTreeView                *m_treeView { nullptr };
         QComboBox                *m_viewModeCombo { nullptr };
         QComboBox                *m_cpuModeCombo { nullptr };
+        QToolButton              *m_networkElevateButton { nullptr };
         bool                      m_active { false };
+        bool                      m_lastNetworkUseBits { false };
         bool                      m_tableContextMenuOpen { false };
         ViewMode                  m_viewMode { ViewMode::Grouped };
         bool                      m_refreshInFlight { false };
@@ -131,6 +141,10 @@ class ProcessesWidget : public QWidget
         bool anyIOMetricsColumnVisible() const;
         void updatePssMetricsEnabledState(bool triggerImmediateRefresh = true);
         bool anyPssMetricsColumnVisible() const;
+        void updateNetworkMetricsEnabledState(bool triggerImmediateRefresh = true);
+        bool anyNetworkMetricsColumnVisible() const;
+        void syncNetworkElevationState(OS::ProcessRefreshService::NetworkElevationState state);
+        void setNetworkUseBits(bool useBits);
         bool selectProcessInTree(pid_t pid);
         bool selectProcessInTable(pid_t pid);
         QList<OS::Process> filteredProcessesForTree(const QList<OS::Process> &processes) const;

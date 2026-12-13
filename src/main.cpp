@@ -22,6 +22,7 @@
 #include "i18n.h"
 #include "logger.h"
 #include "globals.h"
+#include "os/nethelper.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -64,6 +65,10 @@ int main(int argc, char *argv[])
         {
             print_version();
             return 0;
+        }
+        if (strcmp(argv[i], "--net-helper") == 0)
+        {
+            return OS::RunNetworkHelperMain();
         }
     }
 

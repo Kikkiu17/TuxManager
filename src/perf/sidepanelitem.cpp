@@ -53,6 +53,11 @@ void SidePanelItem::SetGraphSource(const HistoryBuffer &history, double maxVal)
     this->m_graph->SetDataSource(history, maxVal);
 }
 
+void SidePanelItem::SetGraphOverlaySource(const HistoryBuffer &history)
+{
+    this->m_graph->SetOverlayDataSource(history);
+}
+
 void SidePanelItem::Update(const QString &subtitle, double maxVal)
 {
     this->m_subtitle = subtitle;
@@ -69,9 +74,9 @@ void SidePanelItem::SetSelected(bool selected)
     this->update();
 }
 
-void SidePanelItem::SetGraphColor(QColor line, QColor fill)
+void SidePanelItem::SetGraphColor(QColor line, QColor fill, QColor fill2)
 {
-    this->m_graph->SetColor(line, fill);
+    this->m_graph->SetColor(line, fill, fill2);
 }
 
 void SidePanelItem::SetGraphGridEnabled(bool enabled)

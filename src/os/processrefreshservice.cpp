@@ -18,6 +18,7 @@
 
 #include "processrefreshservice.h"
 
+#include "configuration.h"
 #include "proc.h"
 
 #include <QPair>
@@ -29,7 +30,9 @@
 
 using namespace OS;
 
-ProcessRefreshWorker::ProcessRefreshWorker(QObject *parent) : QObject(parent)
+ProcessRefreshWorker::ProcessRefreshWorker(ProcessNetworkMonitor *networkMonitor, QObject *parent)
+    : QObject(parent)
+    , m_networkMonitor(networkMonitor)
 {
 }
 
@@ -39,6 +42,7 @@ void ProcessRefreshWorker::fetch(int consumer,
                                  bool includeOtherUsers,
                                  bool collectIOMetrics,
                                  bool collectPssMetrics,
+                                 bool collectNetworkMetrics,
                                  bool isSuperuser,
                                  uint effectiveUid,
                                  uint myUid)
@@ -51,6 +55,7 @@ void ProcessRefreshWorker::fetch(int consumer,
     opts.MyUID = static_cast<uid_t>(myUid);
     opts.CollectIOMetrics = collectIOMetrics;
     opts.CollectPssMetrics = false; // Sampled incrementally via delta-cached updatePssMetrics()
+    opts.CollectNetworkMetrics = collectNetworkMetrics;
     opts.IsSuperuser = isSuperuser;
     opts.EffectiveUID = static_cast<uid_t>(effectiveUid);
 
@@ -70,6 +75,15 @@ void ProcessRefreshWorker::fetch(int consumer,
     else if (isProcessConsumer)
     {
         this->flushIOMetrics();
+    }
+
+    if (collectNetworkMetrics && isProcessConsumer)
+    {
+        this->updateNetworkMetrics(fresh, isSuperuser, static_cast<uid_t>(effectiveUid));
+    }
+    else if (isProcessConsumer)
+    {
+        this->flushNetworkMetrics();
     }
 
     this->updateCpuMetrics(consumer, fresh, totalJiffies);
@@ -489,6 +503,77 @@ void ProcessRefreshWorker::updatePssMetrics(QList<Process> &processes, bool isSu
     }
 }
 
+void ProcessRefreshWorker::updateNetworkMetrics(QList<Process> &processes, bool isSuperuser, uid_t effectiveUid)
+{
+    if (!this->m_networkMonitor)
+        return;
+
+    QHash<pid_t, ProcessNetworkMonitor::NetByteDelta> elevatedDeltas;
+    qint64 elevatedElapsedMs = 0;
+    if (this->m_networkMonitor->TryConsumeElevatedSample(elevatedDeltas, elevatedElapsedMs))
+    {
+        this->m_networkMonitor->FlushUnprivilegedState();
+
+        if (elevatedElapsedMs > 0)
+        {
+            const double elapsedSec = static_cast<double>(elevatedElapsedMs) / 1000.0;
+            QHash<Process::Identity, ElevatedNetRateEntry> nextRates;
+            nextRates.reserve(processes.size());
+
+            for (Process &proc : processes)
+            {
+                const ProcessNetworkMonitor::NetByteDelta delta = elevatedDeltas.value(proc.PID);
+                proc.NetRxBps = static_cast<double>(delta.RxBytes) / elapsedSec;
+                proc.NetTxBps = static_cast<double>(delta.TxBytes) / elapsedSec;
+                proc.NetRatesAvailable = true;
+                proc.NetPermissionDenied = false;
+                proc.NetAccurate = true;
+                nextRates.insert(proc.GetIdentity(), { proc.NetRxBps, proc.NetTxBps });
+            }
+
+            this->m_prevElevatedNetRates = std::move(nextRates);
+            this->m_hasElevatedNetRates = true;
+        }
+        else if (this->m_hasElevatedNetRates)
+        {
+            for (Process &proc : processes)
+            {
+                const auto it = this->m_prevElevatedNetRates.constFind(proc.GetIdentity());
+                if (it != this->m_prevElevatedNetRates.cend())
+                {
+                    proc.NetRxBps = it.value().RxBps;
+                    proc.NetTxBps = it.value().TxBps;
+                    proc.NetRatesAvailable = true;
+                }
+                else
+                {
+                    proc.NetRxBps = 0.0;
+                    proc.NetTxBps = 0.0;
+                    proc.NetRatesAvailable = false;
+                }
+                proc.NetPermissionDenied = false;
+                proc.NetAccurate = true;
+            }
+        }
+        else
+        {
+            for (Process &proc : processes)
+            {
+                proc.NetRxBps = 0.0;
+                proc.NetTxBps = 0.0;
+                proc.NetRatesAvailable = false;
+                proc.NetPermissionDenied = false;
+                proc.NetAccurate = true;
+            }
+        }
+        return;
+    }
+
+    this->m_hasElevatedNetRates = false;
+    this->m_prevElevatedNetRates.clear();
+    this->m_networkMonitor->SampleUnprivileged(processes, isSuperuser, effectiveUid);
+}
+
 void ProcessRefreshWorker::flushIOMetrics()
 {
     this->m_prevIoSamples.clear();
@@ -502,13 +587,23 @@ void ProcessRefreshWorker::flushPssCache()
     this->m_pssTick = 0;
 }
 
+void ProcessRefreshWorker::flushNetworkMetrics()
+{
+    this->m_hasElevatedNetRates = false;
+    this->m_prevElevatedNetRates.clear();
+    if (this->m_networkMonitor)
+        this->m_networkMonitor->FlushUnprivilegedState();
+}
+
 ProcessRefreshService::ProcessRefreshService(QObject *parent)
     : QObject(parent)
+    , m_networkMonitor(new ProcessNetworkMonitor(this))
     , m_workerThread(new QThread(this))
-    , m_worker(new ProcessRefreshWorker())
+    , m_worker(new ProcessRefreshWorker(this->m_networkMonitor))
 {
     qRegisterMetaType<OS::Process>("OS::Process");
     qRegisterMetaType<QList<OS::Process>>("QList<OS::Process>");
+    qRegisterMetaType<OS::ProcessRefreshService::NetworkElevationState>("OS::ProcessRefreshService::NetworkElevationState");
 
     this->m_worker->moveToThread(this->m_workerThread);
     connect(this->m_workerThread, &QThread::finished, this->m_worker, &QObject::deleteLater);
@@ -522,24 +617,86 @@ ProcessRefreshService::ProcessRefreshService(QObject *parent)
             this,
             &ProcessRefreshService::snapshotReady,
             Qt::QueuedConnection);
+    connect(this->m_networkMonitor,
+            &ProcessNetworkMonitor::stateChanged,
+            this,
+            [this](ProcessNetworkMonitor::ElevationState state)
+            {
+                NetworkElevationState publicState = NetworkElevationState::Unprivileged;
+                if (state == ProcessNetworkMonitor::ElevationState::Starting)
+                    publicState = NetworkElevationState::Starting;
+                else if (state == ProcessNetworkMonitor::ElevationState::Active)
+                    publicState = NetworkElevationState::Active;
+                emit this->networkElevationStateChanged(publicState);
+            });
+    connect(this->m_networkMonitor,
+            &ProcessNetworkMonitor::errorOccurred,
+            this,
+            &ProcessRefreshService::networkElevationError);
     this->m_workerThread->start();
 }
 
 ProcessRefreshService::~ProcessRefreshService()
 {
     this->m_workerThread->quit();
-    this->m_workerThread->wait(1000);
+    this->m_workerThread->wait(3000);
+    if (this->m_networkMonitor)
+        this->m_networkMonitor->StopElevated();
 }
 
 void ProcessRefreshService::RequestSnapshot(Consumer consumer, quint64 token, const Process::LoadOptions &options)
 {
-    emit requestRefresh(static_cast<int>(consumer),
-                        token,
-                        options.IncludeKernelTasks,
-                        options.IncludeOtherUsers,
-                        options.CollectIOMetrics,
-                        options.CollectPssMetrics,
-                        options.IsSuperuser,
-                        static_cast<uint>(options.EffectiveUID),
-                        static_cast<uint>(options.MyUID));
+    if (consumer == Consumer::Processes && options.CollectNetworkMetrics && options.IsSuperuser && this->m_networkMonitor)
+        this->m_networkMonitor->EnsureInProcessStarted();
+
+    emit this->requestRefresh(static_cast<int>(consumer),
+                              token,
+                              options.IncludeKernelTasks,
+                              options.IncludeOtherUsers,
+                              options.CollectIOMetrics,
+                              options.CollectPssMetrics,
+                              options.CollectNetworkMetrics,
+                              options.IsSuperuser,
+                              static_cast<uint>(options.EffectiveUID),
+                              static_cast<uint>(options.MyUID));
+}
+
+ProcessRefreshService::NetworkElevationState ProcessRefreshService::GetNetworkElevationState() const
+{
+    if (!this->m_networkMonitor)
+        return NetworkElevationState::Unprivileged;
+
+    switch (this->m_networkMonitor->GetState())
+    {
+        case ProcessNetworkMonitor::ElevationState::Starting:
+            return NetworkElevationState::Starting;
+        case ProcessNetworkMonitor::ElevationState::Active:
+            return NetworkElevationState::Active;
+        case ProcessNetworkMonitor::ElevationState::Unprivileged:
+        default:
+            return NetworkElevationState::Unprivileged;
+    }
+}
+
+bool ProcessRefreshService::IsNetworkAccurate() const
+{
+    return this->GetNetworkElevationState() == NetworkElevationState::Active;
+}
+
+void ProcessRefreshService::StartElevatedNetworkMonitor()
+{
+    if (this->m_networkMonitor)
+        this->m_networkMonitor->StartElevated();
+}
+
+void ProcessRefreshService::StopElevatedNetworkMonitor()
+{
+    if (this->m_networkMonitor)
+        this->m_networkMonitor->StopElevated();
+}
+
+void ProcessRefreshService::SetNetworkHelperPaused(bool paused)
+{
+    if (this->m_networkMonitor)
+        this->m_networkMonitor->SetPaused(paused);
 }

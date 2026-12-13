@@ -53,9 +53,12 @@ SOURCES += \
     serviceswidget.cpp \
     sensors.cpp \
     sensorswidget.cpp \
+    settingswidget.cpp \
     os/appregistry.cpp \
+    os/nethelper.cpp \
     os/proc.cpp \
     os/process.cpp \
+    os/processnetworkmonitor.cpp \
     os/processrefreshservice.cpp \
     os/processtreemodel.cpp \
     os/processmodel.cpp \
@@ -119,9 +122,12 @@ HEADERS += \
     serviceswidget.h \
     sensors.h \
     sensorswidget.h \
+    settingswidget.h \
     os/appregistry.h \
+    os/nethelper.h \
     os/proc.h \
     os/process.h \
+    os/processnetworkmonitor.h \
     os/processrefreshservice.h \
     os/processtreemodel.h \
     os/processmodel.h \

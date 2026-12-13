@@ -33,6 +33,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     , m_usersWidget(new UsersWidget(this->m_processRefreshService, this))
     , m_servicesWidget(new ServicesWidget(this))
     , m_sensorsWidget(new SensorsWidget(this))
+    , m_settingsWidget(new SettingsWidget(this->m_performanceWidget, this->m_processesWidget, this))
 {
     this->ui->setupUi(this);
 
@@ -47,6 +48,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     this->ui->usersLayout->addWidget(this->m_usersWidget);
     this->ui->servicesLayout->addWidget(this->m_servicesWidget);
     this->ui->sensorsLayout->addWidget(this->m_sensorsWidget);
+    this->ui->settingsLayout->addWidget(this->m_settingsWidget);
 
     // Restore previous window layout
     bool geometryRestored = false;
@@ -82,7 +84,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
         }
     }
 
-    this->ui->tabWidget->setCurrentIndex(CFG->ActiveTab);
+    this->ui->tabWidget->setCurrentIndex(qBound(0, CFG->ActiveTab, this->ui->tabWidget->count() - 1));
     this->updateTabActivity(this->ui->tabWidget->currentIndex());
 
     // Keep ActiveTab in sync as the user switches tabs
@@ -144,12 +146,15 @@ void MainWindow::showEvent(QShowEvent *event)
 
 void MainWindow::updateTabActivity(int index)
 {
-    // Tabs: 0=Processes, 1=Performance, 2=Users, 3=Services, 4=Sensors
+    // Tabs: 0=Processes, 1=Performance, 2=Users, 3=Services, 4=Sensors, 5=Settings
     this->m_processesWidget->SetActive(index == 0);
     this->m_performanceWidget->SetActive(index == 1);
     this->m_usersWidget->SetActive(index == 2);
     this->m_servicesWidget->SetActive(index == 3);
     this->m_sensorsWidget->SetActive(index == 4);
+
+    if (index == 5 && this->m_settingsWidget)
+        this->m_settingsWidget->RefreshFromConfig();
 
     if (index == 1 && this->m_performanceWidget)
     {

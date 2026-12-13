@@ -41,6 +41,7 @@ namespace Perf
             void Init();
             void ApplyColorScheme();
             void SetCompactMode(bool compact);
+            void SetShowKernelTime(bool enabled);
 
         private slots:
             void onUpdated();

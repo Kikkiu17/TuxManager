@@ -61,6 +61,9 @@ namespace Misc
     QString FileNameFromSymlink(const QString &path);
 
     void PushHistoryAndUpdateMax(HistoryBuffer &vec, double val, double &cachedMax, double minMax = TUX_MANAGER_MIN_RATE);
+    void PushHistoryPairAndUpdateMax(HistoryBuffer &primary, double primaryVal,
+                                     HistoryBuffer &secondary, double secondaryVal,
+                                     double &cachedMax, double minMax = TUX_MANAGER_MIN_RATE);
 }
 
 #endif // MISC_H

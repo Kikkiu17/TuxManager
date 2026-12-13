@@ -56,6 +56,7 @@ class Configuration : public QObject
         uid_t EUID { 0 };            ///< Effective user ID captured at startup (runtime-only).
         bool IOMetricsEnabled { false }; ///< True when any Processes I/O column is visible (runtime-only).
         bool PssMetricsEnabled { true }; ///< True when the Processes PSS memory column is visible (runtime-only).
+        bool NetworkMetricsEnabled { true }; ///< True when the Processes Network column is visible (runtime-only).
         bool ForceGpuDrm { false };  ///< Force DRM GPU backend and skip NVML detection (runtime-only).
         //! Intervals (in ms) available in menus for refresh rate (250ms, 1s, 5s etc.)
         QVector<int> RefreshRateAvailableIntervals;
@@ -102,6 +103,7 @@ class Configuration : public QObject
         bool SidePanelGridEnabled { false };
         bool PerfNetworkUseBits { true };
         int PerfGraphWindowSec { 60 };
+        bool PerfBackgroundLogging { false }; ///< Keep sampling Performance graphs while on other tabs.
         QStringList PerfSidePanelGroupOrder;
         QStringList PerfHiddenDevices;         ///< List of individually hidden device IDs (e.g. "net:tailscale0", "disk:sdb")
         bool PerfHideVirtualNetworks { false }; ///< Convenience toggle to hide all virtual network interfaces

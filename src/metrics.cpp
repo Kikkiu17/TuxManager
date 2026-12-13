@@ -92,7 +92,7 @@ Metrics::Metrics(QObject *parent) : QObject(parent)
     // Prime baselines — first real sample will have valid deltas.
     this->sampleNow();
 
-    if (this->m_active)
+    if (this->m_samplingActive)
         this->m_timer->start(this->m_intervalMs);
 }
 
@@ -107,17 +107,52 @@ void Metrics::SetActive(bool active)
     if (this->m_active == active)
         return;
 
+    const bool wasSampling = this->m_samplingActive;
     this->m_active = active;
-    if (active)
+    this->updateSamplingState(active && !wasSampling);
+
+    if (active && wasSampling)
     {
-        // Defer sampling to the next event loop turn so the tab switch UI transition
-        // completes instantaneously without waiting for hardware metric queries.
-        QTimer::singleShot(0, this, [this]() {
-            if (this->m_active)
-                this->sample();
-        });
+        if (this->m_pendingSwapDevicesChanged)
+        {
+            this->m_pendingSwapDevicesChanged = false;
+            emit this->swapDevicesChanged();
+        }
+        emit this->updated();
+    }
+}
+
+void Metrics::SetBackgroundLogging(bool enabled)
+{
+    if (this->m_backgroundLogging == enabled)
+        return;
+
+    this->m_backgroundLogging = enabled;
+    this->updateSamplingState(false);
+}
+
+void Metrics::updateSamplingState(bool immediateSample)
+{
+    const bool shouldSample = this->m_active || this->m_backgroundLogging;
+    if (shouldSample == this->m_samplingActive)
+        return;
+
+    this->m_samplingActive = shouldSample;
+    if (shouldSample)
+    {
+        if (immediateSample)
+        {
+            // Defer sampling to the next event loop turn so the tab switch UI transition
+            // completes instantaneously without waiting for hardware metric queries.
+            QTimer::singleShot(0, this, [this]()
+            {
+                if (this->m_samplingActive)
+                    this->sample();
+            });
+        }
         this->m_timer->start(this->m_intervalMs);
-    } else
+    }
+    else
     {
         this->m_timer->stop();
     }
@@ -125,9 +160,7 @@ void Metrics::SetActive(bool active)
 
 void Metrics::onTimer()
 {
-    if (!this->m_active)
-        return;
-    if (CFG->RefreshPaused)
+    if (!this->m_samplingActive || CFG->RefreshPaused)
         return;
 
     this->sample();
@@ -140,7 +173,17 @@ void Metrics::sample()
 
     const bool swapDevicesChanged = this->sampleNow();
 
-    if (swapDevicesChanged)
+    if (!this->m_active)
+    {
+        if (swapDevicesChanged)
+            this->m_pendingSwapDevicesChanged = true;
+        return;
+    }
+
+    const bool notifySwapDevicesChanged = swapDevicesChanged || this->m_pendingSwapDevicesChanged;
+    this->m_pendingSwapDevicesChanged = false;
+
+    if (notifySwapDevicesChanged)
         emit this->swapDevicesChanged();
 
     emit this->updated();

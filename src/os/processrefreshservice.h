@@ -21,6 +21,7 @@
 
 #include "proc.h"
 #include "process.h"
+#include "processnetworkmonitor.h"
 
 #include <QElapsedTimer>
 #include <QHash>
@@ -37,7 +38,7 @@ namespace OS
         Q_OBJECT
 
         public:
-            explicit ProcessRefreshWorker(QObject *parent = nullptr);
+            explicit ProcessRefreshWorker(ProcessNetworkMonitor *networkMonitor = nullptr, QObject *parent = nullptr);
 
         public slots:
             void fetch(int consumer,
@@ -46,6 +47,7 @@ namespace OS
                        bool includeOtherUsers,
                        bool collectIOMetrics,
                        bool collectPssMetrics,
+                       bool collectNetworkMetrics,
                        bool isSuperuser,
                        uint effectiveUid,
                        uint myUid);
@@ -86,18 +88,29 @@ namespace OS
                 bool    HasRates            { false };
             };
 
-            QHash<int, CpuConsumerState>            m_cpuStateByConsumer;
-            QHash<Process::Identity, IoSampleEntry> m_prevIoSamples;
-            QHash<QString, Proc::DiskIoSample>      m_prevDiskStats;
-            QHash<Process::Identity, PssCacheEntry> m_pssCache;
-            quint64                                 m_pssTick { 0 };
-            QElapsedTimer                           m_prevIoSampleTimer;
+            struct ElevatedNetRateEntry
+            {
+                double RxBps { 0.0 };
+                double TxBps { 0.0 };
+            };
+
+            ProcessNetworkMonitor                         *m_networkMonitor { nullptr };
+            QHash<int, CpuConsumerState>                   m_cpuStateByConsumer;
+            QHash<Process::Identity, IoSampleEntry>        m_prevIoSamples;
+            QHash<QString, Proc::DiskIoSample>             m_prevDiskStats;
+            QHash<Process::Identity, PssCacheEntry>        m_pssCache;
+            QHash<Process::Identity, ElevatedNetRateEntry> m_prevElevatedNetRates;
+            bool                                           m_hasElevatedNetRates { false };
+            quint64                                        m_pssTick { 0 };
+            QElapsedTimer                                  m_prevIoSampleTimer;
 
             void updateCpuMetrics(int consumer, QList<Process> &processes, quint64 totalJiffies);
             void updateIoMetrics(QList<Process> &processes, const QHash<QString, Proc::DiskIoSample> &currentDiskStats);
             void updatePssMetrics(QList<Process> &processes, bool isSuperuser, uid_t effectiveUid);
+            void updateNetworkMetrics(QList<Process> &processes, bool isSuperuser, uid_t effectiveUid);
             void flushIOMetrics();
             void flushPssCache();
+            void flushNetworkMetrics();
     };
 
     class ProcessRefreshService : public QObject
@@ -111,10 +124,22 @@ namespace OS
                 Users = 1
             };
 
+            enum class NetworkElevationState
+            {
+                Unprivileged = 0,
+                Starting = 1,
+                Active = 2
+            };
+
             explicit ProcessRefreshService(QObject *parent = nullptr);
             ~ProcessRefreshService() override;
 
             void RequestSnapshot(Consumer consumer, quint64 token, const Process::LoadOptions &options);
+            NetworkElevationState GetNetworkElevationState() const;
+            bool IsNetworkAccurate() const;
+            void StartElevatedNetworkMonitor();
+            void StopElevatedNetworkMonitor();
+            void SetNetworkHelperPaused(bool paused);
 
         signals:
             void requestRefresh(int consumer,
@@ -123,15 +148,21 @@ namespace OS
                                 bool includeOtherUsers,
                                 bool collectIOMetrics,
                                 bool collectPssMetrics,
+                                bool collectNetworkMetrics,
                                 bool isSuperuser,
                                 uint effectiveUid,
                                 uint myUid);
             void snapshotReady(int consumer, quint64 token, const QList<Process> &processes, int totalTasks, qlonglong totalThreads);
+            void networkElevationStateChanged(OS::ProcessRefreshService::NetworkElevationState state);
+            void networkElevationError(const QString &message);
 
         private:
-            QThread              *m_workerThread { nullptr };
-            ProcessRefreshWorker *m_worker { nullptr };
+            ProcessNetworkMonitor *m_networkMonitor { nullptr };
+            QThread               *m_workerThread { nullptr };
+            ProcessRefreshWorker  *m_worker { nullptr };
     };
 }
+
+Q_DECLARE_METATYPE(OS::ProcessRefreshService::NetworkElevationState)
 
 #endif // OS_PROCESSREFRESHSERVICE_H

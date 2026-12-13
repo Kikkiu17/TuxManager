@@ -1,3 +1,11 @@
+tux-manager (1.4.0) unstable; urgency=medium
+
+  * Show both download and upload speeds in the Performance NIC side-panel mini graph
+  * Add Processes Network column with unprivileged TCP stats and optional root elevation
+  * Add Settings tab and opt-in background Performance graph logging
+
+ -- Emanuele <emanuele.sormani@outlook.com>  Sun, 13 Dec 2026 03:17:45 +0100
+
 tux-manager (1.3.0) unstable; urgency=medium
 
   * Overhaul Processes Disk % calculation and fix Processes column accuracy, sorting, grouping, and status-bar counts
